@@ -1,0 +1,62 @@
+[ 40%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/tiled/tiled-kernel.cpp.o
+[ 40%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/binary-ops.cpp.o
+[ 43%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/unary-ops.cpp.o
+/opt/rh/gcc-toolset-11/root/usr/include/c++/11/bits/unique_ptr.h(83): error: incomplete type is not allowed
+   static_assert(sizeof(_Tp)>0,
+                        ^
+          detected during:
+            instantiation of "void std::default_delete<_Tp>::operator()(_Tp *) const [with _Tp=ggml_cuda_stream_context]" at line 361
+            instantiation of "std::unique_ptr<_Tp, _Dp>::~unique_ptr() noexcept [with _Tp=ggml_cuda_stream_context, _Dp=std::default_delete<ggml_cuda_stream_context>]" at line 151 of strata/Strata-feature-q36-only/src/prefill/ggml_cuda_host.cu
+
+1 error detected in the compilation of "strata/Strata-feature-q36-only/src/prefill/ggml_cuda_host.cu".
+gmake[3]: *** [CMakeFiles/strata_kq.dir/build.make:90: CMakeFiles/strata_kq.dir/src/prefill/ggml_cuda_host.cu.o] Error 1
+gmake[3]: *** Waiting for unfinished jobs....
+[ 43%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/vec.cpp.o
+[ 43%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ops.cpp.o
+[ 46%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/quants.c.o
+[ 46%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/repack.cpp.o
+[ 46%] Linking CXX static library libggml-cpu.a
+[ 46%] Built target ggml-cpu
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/expert_layout.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/q2_avx2.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/hadamard.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/pool.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/native_expert.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/expert.cpp.o
+[ 53%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/iq_avx512.cpp.o
+[ 56%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/iq_avx2.cpp.o
+[ 56%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/kq_avx2.cpp.o
+[ 56%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/kq_avx1.cpp.o
+[ 60%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/q2_avx1.cpp.o
+[ 60%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/iq_avx1.cpp.o
+[ 60%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/nvfp4_avx512.cpp.o
+[ 63%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/nvfp4_avx2.cpp.o
+[ 63%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/tq_cpu.cpp.o
+[ 63%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/tq_avx2.cpp.o
+[ 66%] Building CXX object CMakeFiles/strata_kernels_cpu.dir/src/kernels/cpu/tq_avx512.cpp.o
+[ 66%] Linking CXX static library libstrata_mmq_w4a4.a
+[ 66%] Built target strata_mmq_w4a4
+gmake[2]: *** [CMakeFiles/Makefile2:544: CMakeFiles/strata_kq.dir/all] Error 2
+gmake[2]: *** Waiting for unfinished jobs....
+[ 66%] Linking CXX static library libstrata_kernels_cpu.a
+[ 66%] Built target strata_kernels_cpu
+[ 66%] Linking CXX static library libstrata_kernels.a
+[ 66%] Built target strata_kernels
+gmake[1]: *** [CMakeFiles/Makefile2:1219: CMakeFiles/strata-q36.dir/rule] Error 2
+gmake: *** [Makefile:572: strata-q36] Error 2
+build_rhel7: the build failed (exit 2): repeating it on one job to find the first error ...
+build_rhel7: the first errors in build-rhel7/build.log:
+1413-[ 43%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/unary-ops.cpp.o
+1414:/opt/rh/gcc-toolset-11/root/usr/include/c++/11/bits/unique_ptr.h(83): error: incomplete type is not allowed
+1415-   static_assert(sizeof(_Tp)>0,
+1416-                        ^
+1417-          detected during:
+1418-            instantiation of "void std::default_delete<_Tp>::operator()(_Tp *) const [with _Tp=ggml_cuda_stream_context]" at line 361
+--
+1468-[ 56%] Building CUDA object CMakeFiles/strata_kq.dir/src/prefill/ggml_cuda_host.cu.o
+1469:/opt/rh/gcc-toolset-11/root/usr/include/c++/11/bits/unique_ptr.h(83): error: incomplete type is not allowed
+1470-   static_assert(sizeof(_Tp)>0,
+1471-                        ^
+1472-          detected during:
+1473-            instantiation of "void std::default_delete<_Tp>::operator()(_Tp *) const [with _Tp=ggml_cuda_stream_context]" at line 361
+build_rhel7: the build failed; the lines above are the cause (all of it: build-rhel7/build.log).  'Killed' or 'out of memory': too many jobs for the RAM, use --jobs 1
