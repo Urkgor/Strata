@@ -39,9 +39,12 @@ options:
                      `strata` program (generate.cpp, the other engines).  Run it with "exe": ".../strata-q36" in strata-<model>.json: the
                      server starts it as `strata-q36 --serve ...`, the same arguments
   --no-kq            leave out libstrata_kq.so, the prompt kernels for Unsloth's UD-Q4/Q5/Q6_K_XL files (default: built)
+  --no-ggml          build without llama.cpp at all (no --ggml, no download, no libstrata_kq.so): with --q36-only the Qwen3.6 engine on its own
+                     code.  What goes: llama.cpp's MMQ prompt kernels and the native (IQ) expert support through ggml-cpu; the FP16 expert
+                     path stays.  For a machine with no network, or a llama.cpp this engine is not written for (v1.1.0 and later)
 EOF
 }
-KQ=1
+KQ=1; NOGGML=
 while [ $# -gt 0 ]; do
   case "$1" in
     --arch) ARCH="$2"; shift 2 ;;
@@ -54,6 +57,7 @@ while [ $# -gt 0 ]; do
     --ggml) GGML_DIR="$2"; shift 2 ;;
     --ggml-tag) GGML_TAG="$2"; shift 2 ;;
     --no-kq) KQ=0; shift ;;
+    --no-ggml) NOGGML=1; KQ=0; shift ;;
     --q36-only) Q36ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "build_rhel7: unknown option $1 (--help lists them)" >&2; exit 2 ;;
@@ -203,6 +207,7 @@ set -- -S . -B "$BUILD_DIR" -G "$GEN" -DCMAKE_BUILD_TYPE=Release \
   "-DSTRATA_EXPERIMENTAL_SM60=$SM60"
 [ -z "$PORTABLE" ] || set -- "$@" -DSTRATA_PORTABLE=ON
 [ -z "$FLOOR" ] || set -- "$@" "-DSTRATA_ISA_FLOOR=$FLOOR"
+[ -z "$NOGGML" ] || { [ -z "$GGML_DIR" ] && [ -z "$GGML_TAG" ] || die "--no-ggml builds without llama.cpp: it excludes --ggml and --ggml-tag"; set -- "$@" -DSTRATA_NATIVE_EXPERTS=OFF -DSTRATA_MMQ_KQUANTS=OFF; note "no llama.cpp: no MMQ prompt kernels, no native (IQ) experts through ggml-cpu"; }
 [ -z "$GGML_DIR" ] || set -- "$@" "-DSTRATA_GGML_DIR=$GGML_DIR"
 [ -z "$GGML_TAG" ] || set -- "$@" "-DSTRATA_GGML_TAG=$GGML_TAG"
 [ -z "$Q36ONLY" ] || set -- "$@" -DSTRATA_Q36_ONLY=ON    # compile only the sources strata-q36 links (CMakeLists.txt, STRATA_Q36_ONLY)
