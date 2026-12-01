@@ -14,6 +14,8 @@
 #define quantize_scatter_mmq_q8_1_cuda strata_w4a4_quantize_scatter_mmq_q8_1_cuda
 #define quantize_scatter_mmq_fp4_cuda strata_w4a4_quantize_scatter_mmq_fp4_cuda
 #define quantize_mmq_fp4_cuda strata_w4a4_quantize_mmq_fp4_cuda
+#define quantize_mmq_few_q8_1_cuda strata_w4a4_quantize_mmq_few_q8_1_cuda          // (llama.cpp v1.1.0: two more non-static quantizers)
+#define quantize_mmq_few_id_q8_1_cuda strata_w4a4_quantize_mmq_few_id_q8_1_cuda
 #include "mmq.cuh"
 #include "quantize.cu"
 #include "mmq_compat.cuh"

@@ -155,4 +155,16 @@ std::unique_ptr<ggml_cuda_pool> ggml_backend_cuda_context::new_pool_for_device(i
     return std::unique_ptr<ggml_cuda_pool>(new CachingPool());
 }
 
+#if defined(STRATA_GGML_CTX_CTOR)   // llama.cpp v1.1.0 and later: the constructor lives in ggml-cuda.cu (it makes the stream context)
+ggml_backend_cuda_context::ggml_backend_cuda_context(int device) :
+    device(device),
+    name(GGML_CUDA_NAME + std::to_string(device)),
+    concurrent_stream_context(std::make_unique<ggml_cuda_stream_context>()) {
+}
+#endif
+
+#if defined(STRATA_GGML_PDL_DECL)   // programmatic dependent launch: not used here (Pascal has none; the prompt kernels launch the plain way)
+bool ggml_cuda_kernel_can_use_pdl(const void *) { return false; }
+#endif
+
 ggml_backend_cuda_context::~ggml_backend_cuda_context() {}

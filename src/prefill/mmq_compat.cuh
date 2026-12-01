@@ -7,6 +7,9 @@
 //   generation 2 (v0.8.0)               template <ggml_type, ggml_prec> mul_mat_q_case; mmq_args ends in ncols_max, J_best, fusion (the
 //                                       CALLER picks the tile width: mmq.cu's static ggml_cuda_mmq_get_J_best); ggml_cuda_mmq_get_config
 //                                       takes the precision of src1 as a fifth argument.
+//   generation 3 (v1.1.0)               as generation 2 for the configuration and the tile width, but mmq_args takes the experts as tiles:
+//                                       `expert_bounds` became `tile_spec` (ggml_cuda_mm_id_tile_spec: expert, col_low, col_high) and the
+//                                       field before J_best is ntj, the number of tiles.  moe_mmq.cu builds the tiles from the bounds.
 //
 // STRATA_GGML_MMQ_GEN is defined by CMake from what it finds in the llama.cpp tree's mmq.cuh (CMakeLists.txt, "which generation
 // of ggml-cuda's host interface"), never by hand; undefined = 1.  Engine code calls the STRATA_MMQ_* names below and

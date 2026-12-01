@@ -187,15 +187,13 @@ if [ -n "$GGML_DIR" ]; then
   MMQ_H="$GGML_DIR/ggml/src/ggml-cuda/mmq.cuh"
   [ -f "$GGML_DIR/ggml/CMakeLists.txt" ] || die "--ggml $GGML_DIR: no ggml/CMakeLists.txt there; it takes a llama.cpp checkout"
   if [ -f "$MMQ_H" ]; then
-    if grep -q 'ggml_cuda_mm_id_tile_spec \* tile_spec;' "$MMQ_H"; then
-      # llama.cpp from late 2026 (v1.1.0): the experts' column ranges became tiles (mmq_args.tile_spec); the MoE kernels here still read expert_bounds
-      die "--ggml $GGML_DIR: its ggml-cuda/mmq.cuh takes the experts as tiles (mmq_args.tile_spec, llama.cpp v1.1.0 and later), an interface the prompt kernels (src/prefill/moe_mmq.cu, moe_mmq_tab.cuh) are not written for yet.  Build against the pinned commit $PIN or v0.8.0 instead: drop --ggml (CMake fetches the pinned commit with git) or use --ggml-tag v0.8.0"
+    if grep -q 'ggml_cuda_mm_id_tile_spec \* tile_spec;' "$MMQ_H"; then MMQ_GEN=3     # llama.cpp v1.1.0 and later: the experts as tiles
     elif grep -q 'int64_t ncols_opt;' "$MMQ_H"; then MMQ_GEN=1
     elif grep -q 'int J_best;' "$MMQ_H"; then MMQ_GEN=2
     else MMQ_GEN=0; fi
     [ "$MMQ_GEN" != 0 ] || [ -n "${STRATA_ALLOW_GGML_MISMATCH:-}" ] || \
       die "--ggml $GGML_DIR: its ggml-cuda/mmq.cuh has neither the interface of the pinned commit $PIN (mmq_args.ncols_opt) nor that of llama.cpp v0.8.0 (mmq_args.J_best); use one of those (git checkout $PIN, or v0.8.0; a tarball: https://github.com/ggml-org/llama.cpp/archive/v0.8.0.tar.gz).  STRATA_ALLOW_GGML_MISMATCH=1 skips this check"
-    [ "$MMQ_GEN" = 0 ] || note "llama.cpp in $GGML_DIR: ggml-cuda MMQ interface generation $MMQ_GEN (1: the pinned commit .. v0.6.0, 2: v0.8.0)"
+    [ "$MMQ_GEN" = 0 ] || note "llama.cpp in $GGML_DIR: ggml-cuda MMQ interface generation $MMQ_GEN (1: the pinned commit .. v0.6.0, 2: v0.8.0, 3: v1.1.0)"
   fi
 fi
 [ -z "$GGML_TAG" ] || note "llama.cpp will be fetched at $GGML_TAG (default: the pinned commit)"

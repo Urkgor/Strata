@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 namespace strata::prefill::mmq {
 namespace {
@@ -474,17 +476,87 @@ Context::Context() {
 }
 Context::~Context() { delete (ggml_backend_cuda_context*) ctx_; }
 
+#if STRATA_GGML_MMQ_GEN >= 3
+// llama.cpp v1.1.0 and later: the MoE product walks a list of column tiles (mmq_args.tile_spec: an expert and a range of at most J columns of
+// the id list) instead of one grid slice per expert with its [bounds[e], bounds[e+1]).  The tiles are built here from the same bounds, on the
+// stream, just before the product: tile k of expert e covers [bounds[e] + k J, min(bounds[e+1], bounds[e] + (k + 1) J)); the grid has `ntj`
+// tiles (an upper bound: ceil(rows / J) + experts) and those past the last one are empty (col_low == col_high: the kernel returns at once).
+__global__ void strata_mmq_tiles_kernel(const int32_t* __restrict__ bounds, int n, int J, int ntj, ggml_cuda_mm_id_tile_spec* __restrict__ out) {
+    extern __shared__ int32_t first_tile[];                      // first_tile[e] = the number of tiles of the experts before e
+    if (threadIdx.x == 0) {
+        int acc = 0;
+        for (int e = 0; e < n; ++e) {
+            first_tile[e] = acc;
+            const int cnt = bounds[e + 1] - bounds[e];
+            acc += cnt > 0 ? (cnt + J - 1) / J : 0;
+        }
+        first_tile[n] = acc;
+    }
+    __syncthreads();
+    for (int t = (int) threadIdx.x; t < ntj; t += (int) blockDim.x) {
+        ggml_cuda_mm_id_tile_spec sp;
+        sp.expert = 0; sp.col_low = 0; sp.col_high = 0; sp.padding = 0;
+        if (t < first_tile[n]) {
+            int lo = 0, hi = n - 1;                              // the last expert whose first tile is <= t
+            while (lo < hi) {
+                const int mid = (lo + hi + 1) >> 1;
+                if (first_tile[mid] <= t) lo = mid; else hi = mid - 1;
+            }
+            const int e = lo, k = t - first_tile[e];
+            sp.expert = e;
+            sp.col_low = bounds[e] + k * J;
+            sp.col_high = min(bounds[e + 1], sp.col_low + J);
+        }
+        out[t] = sp;
+    }
+}
+
+namespace {
+struct TileScratch { ggml_cuda_mm_id_tile_spec* p = nullptr; int64_t cap = 0; };
+std::mutex g_tiles_mu;
+std::map<void*, TileScratch> g_tiles;                           // one buffer a stream: products on one stream run in order, so it is reused
+// (a buffer that has to grow is replaced and the old one kept: kernels already queued may still read it; a few hundred KiB at most)
+ggml_cuda_mm_id_tile_spec* tile_buffer(void* stream, int64_t ntj) {
+    std::lock_guard<std::mutex> lk(g_tiles_mu);
+    TileScratch& b = g_tiles[stream];
+    if (b.cap < ntj) {
+        const int64_t cap = std::max<int64_t>(ntj, 8192);
+        ggml_cuda_mm_id_tile_spec* q = nullptr;
+        ck(cudaMalloc((void**) &q, (size_t) cap * sizeof(ggml_cuda_mm_id_tile_spec)), "tile_spec alloc");
+        b.p = q;
+        b.cap = cap;
+    }
+    return b.p;
+}
+}  // namespace
+#endif
+
 void Context::run(const Product& p, void* stream) {
     if (p.n <= 0 || p.max_rows <= 0) return;
     const ggml_type t = (ggml_type) p.type;
     const int64_t qk = type_blck((int) t), bpr = p.w_cols / qk;
     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
+#if STRATA_GGML_MMQ_GEN >= 3
+    // generation 3 (v1.1.0): the experts as tiles; the grid's z is one channel (the expert comes from the tile), so the y channels are 1
+    const int J = strata_mmq_tile_arg(ctx.device, t, p.w_rows, p.max_rows, prec_of((int) t));
+    const int64_t ntj = (p.total_rows + J - 1) / J + p.n;
+    if (p.n > 4096) { std::fprintf(stderr, "prefill mmq: %d experts in one product (at most 4096)\n", p.n); std::exit(1); }
+    ggml_cuda_mm_id_tile_spec* tiles = tile_buffer(stream, ntj);
+    strata_mmq_tiles_kernel<<<1, 256, (size_t) (p.n + 1) * sizeof(int32_t), (cudaStream_t) stream>>>(p.bounds, p.n, J, (int) ntj, tiles);
+    ck(cudaGetLastError(), "mmq tiles");
+    const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, tiles, p.dst, p.y_scale,
+                        p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
+                        p.n, 1, p.tab ? 0 : (int64_t) (p.expert_bytes / type_bytes((int) t)), 0, 0,
+                        1, 1, 0, 0, 0,
+                        ntj, J};
+#else
     // the last field: the columns the tile width is chosen against (mmq.cuh generation 1) or the tile width (generation 2)
     const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst, p.y_scale,
                         p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
                         p.n, p.n, p.tab ? 0 : (int64_t) (p.expert_bytes / type_bytes((int) t)), 0, 0,
                         1, 1, 0, 0, 0,
                         p.max_rows, strata_mmq_tile_arg(ctx.device, t, p.w_rows, p.max_rows, prec_of((int) t))};
+#endif
     const cudaStream_t s = (cudaStream_t) stream;
     if (p.tab) {
         if (p.n > kGatherGroupMax) {
