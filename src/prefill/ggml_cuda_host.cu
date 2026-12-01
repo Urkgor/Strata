@@ -2,6 +2,13 @@
 // and quantize code reference, for the MMQ kernels compiled into strata_mmq without the rest of ggml-cuda.cu.
 #include "strata/core/emulate.hpp"
 #include "common.cuh"
+// llama.cpp from the end of 2026 declares ggml_cuda_stream_context in common.cuh and defines it in graph.cuh; the destructor of
+// ggml_backend_cuda_context below needs the whole type (its unique_ptr member).  Older ones have no graph.cuh (the type is in common.cuh).
+#if defined(__has_include)
+#if __has_include("graph.cuh")
+#include "graph.cuh"
+#endif
+#endif
 
 #include <cstdio>
 #include <cstdlib>

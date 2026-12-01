@@ -2013,6 +2013,11 @@ if(STRATA_NATIVE_EXPERTS)
   set(_strata_cuda_common_h "${_strata_ggml_root}/ggml/src/ggml-cuda/common.cuh")
   if(EXISTS "${_strata_mmq_h}")
     file(READ "${_strata_mmq_h}" _strata_mmq_text)
+    if(_strata_mmq_text MATCHES "ggml_cuda_mm_id_tile_spec \\* tile_spec;" AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP))
+      message(FATAL_ERROR "llama.cpp at ${_strata_ggml_root}: ggml-cuda/mmq.cuh takes the experts as tiles (mmq_args.tile_spec: llama.cpp v1.1.0 and later); "
+                          "the engine's prompt kernels (src/prefill/moe_mmq.cu, moe_mmq_tab.cuh) read expert_bounds and are not written for it yet.  "
+                          "Use the pinned commit (${_strata_ggml_pin}), v0.6.0 or v0.8.0 (-DSTRATA_GGML_TAG=v0.8.0, or tools/build_rhel7.sh --ggml-tag v0.8.0).")
+    endif()
     if(_strata_mmq_text MATCHES "int64_t ncols_opt;")
       set(STRATA_GGML_MMQ_GEN 1)
     elseif(_strata_mmq_text MATCHES "int J_best;")
