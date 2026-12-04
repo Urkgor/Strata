@@ -54,9 +54,10 @@ int pattn_mode() {
 namespace {
 
 constexpr int HD = 256;
-constexpr int G = (int) (strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv);   // query heads of a KV head (Flash-Next 12, Qwen4-35B-A3B 8)
-static_assert(HD == strata::core::kCompiledGeometry.head_dim && G % 4 == 0 && G <= 16,
-              "qsa_pattn is compiled for core/geometry.hpp: a head width of 256 and 4, 8, 12 or 16 query heads a KV head");
+constexpr int G = strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv;
+static_assert(HD == strata::core::kCompiledGeometry.head_dim &&
+              G == strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv,
+              "qsa_pattn is compiled for core/geometry.hpp");
 constexpr int CHUNK = 64;
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
@@ -316,12 +317,16 @@ __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const i
         const auto fold4 = [&](int cl, uint32_t codes, float sc) {
             const float v0 = (float) (int8_t) (codes & 0xFF) * sc, v1 = (float) (int8_t) ((codes >> 8) & 0xFF) * sc;
             const float v2 = (float) (int8_t) ((codes >> 16) & 0xFF) * sc, v3 = (float) (int8_t) (codes >> 24) * sc;
-            const float4* w4 = reinterpret_cast<const float4*>(spt[cl]);
             float ww[G];
+            if constexpr (G == 12) {   // Flash-Next: the three float4 loads this kernel has always had
+                const float4* w4 = reinterpret_cast<const float4*>(spt[cl]);
+                const float4 w0 = w4[0], w1 = w4[1], w2 = w4[2];
+                const float t12[12] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w, w2.x, w2.y, w2.z, w2.w};
 #pragma unroll
-            for (int q4 = 0; q4 < G / 4; ++q4) {
-                const float4 w = w4[q4];
-                ww[4 * q4 + 0] = w.x; ww[4 * q4 + 1] = w.y; ww[4 * q4 + 2] = w.z; ww[4 * q4 + 3] = w.w;
+                for (int h = 0; h < 12; ++h) ww[h] = t12[h];
+            } else {                    // other widths (q4_lite: G = 8): plain loads, any G
+#pragma unroll
+                for (int h = 0; h < G; ++h) ww[h] = spt[cl][h];
             }
 #pragma unroll
             for (int h = 0; h < G; ++h) {
@@ -413,7 +418,7 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
                               int64_t n_q, void* stream) {
     if (n_q <= 0) return true;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
-        !pools.page_table || pools.k_q == nullptr || pools.v_q == nullptr || pools.k_q4 != nullptr ||
+        !pools.page_table || qsa_pools_fp8(pools) || pools.k_q == nullptr || pools.v_q == nullptr || pools.k_q4 != nullptr ||
         pools.v_q4 != nullptr || !pools.k_scale || !pools.v_scale)
         return false;
     const cudaStream_t st = (cudaStream_t) stream;

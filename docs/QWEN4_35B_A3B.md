@@ -1,15 +1,13 @@
 # Qwen4-35B-A3B on this branch (`feature/q4-only`)
 
 Qwen4-35B-A3B (Unsloth's GGUFs, architecture `qwen4exp`) is the Flash-Next shape at 2048 hidden, 40 layers, 256 experts (8 used) of 512, plus one in-file MTP block and an
-Engram table (`per_layer_token_embd`, the second shard).  Its geometry is `include/strata/core/geometries/qwen4_35b_a3b.hpp`.
+Engram table (`per_layer_token_embd`, the second shard).  Its geometry is `include/strata/core/geometries/q4_lite.hpp` (`main`'s, 0.2.26).
 
 What this branch changes against `main` (the engine, the build and the other features are `main`'s):
 
-- `qwen4_35b_a3b` geometry (select it with `-DSTRATA_GEOMETRY=qwen4_35b_a3b`).
+- Geometry: `main`'s `q4_lite` (select it with `-DSTRATA_GEOMETRY=q4_lite`); the in-file MTP tail and the QSA/MTP tables are `main`'s.
 - The fused tensors of the new files (`hc_attn_down_inject` / `hc_ffn_down_inject`, `attn_qkv_gate`, `ssm_beta_alpha`) are indexed under the names the older files use, as
   runs of rows of the fused tensor (`GgufModel`, no copy).
-- The in-file MTP block (`nextn_predict_layers = 1`, counted in `block_count`) is read after the trunk, with its own tensor table (`nextn.*`, `hc_head_*`, its indexer).
-- `qsa_pattn.cu` (opt-in, sm_6x) takes its query heads per KV head from the geometry (8 here, 12 for Flash-Next).
 - `--mtp-gguf auto|FILE`: the MTP draft layer from the model's own GGUF (below).
 
 Checked: `qwen4_fused_views_test` (synthetic); `qwen4_fused_views_test --real SHARD1` on a real UD-Q4_K_M (geometry accepted, 1047 tensors checked, shards 1 and 2); the engine builds and
@@ -23,7 +21,7 @@ Build (Pascal, CUDA 12.4):
 
     cd engine
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_EXPERIMENTAL_SM60=ON -DCMAKE_CUDA_ARCHITECTURES=61 \
-          -DSTRATA_GEOMETRY=qwen4_35b_a3b -DSTRATA_BUILD_TESTS=OFF -DSTRATA_OWN_CPU_QUANT=ON
+          -DSTRATA_GEOMETRY=q4_lite -DSTRATA_BUILD_TESTS=OFF -DSTRATA_OWN_CPU_QUANT=ON
     cmake --build build --target strata -j4
 
 Check that the binary holds no ggml / llama.cpp code:

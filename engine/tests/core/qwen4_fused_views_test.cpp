@@ -91,19 +91,23 @@ int main(int argc, char** argv) {
         strata::GgufModel m = strata::GgufModel::open(p.string());
         check(rows_match(m, "blk.0.hc_attn_down.weight", 11, row, 0, 8) && rows_match(m, "blk.0.hc_attn_inject.weight", 13, row, 0, 4), "separate tensors are read as they are");
     }
-    {   // an in-file MTP block: block_count counts it, read_geometry puts it after the trunk
+    if constexpr (strata::core::kCompiledGeometry.n_mtp_layers > 0) {   // an in-file MTP block (a q4_lite build): block_count counts it, read_geometry puts it after the trunk
+        const strata::core::ModelGeometry& c = strata::core::kCompiledGeometry;
         const fs::path p = dir / "mtp.gguf";
-        std::vector<uint64_t> ratios(49, 0);
-        for (size_t l = 3; l < 49; l += 4) ratios[l] = 4;            // the trunk's full-attention layers (3, 7, ... 47) and the MTP block (48, attention)
-        ratios[48] = 4;
-        write(p, {str("general.architecture", "qwen4exp"), u32("qwen4exp.block_count", 49), u32("qwen4exp.embedding_length", 2560),
-                  u32("qwen4exp.expert_count", 512), u32("qwen4exp.expert_used_count", 10), u32("qwen4exp.attention.head_count", 24),
-                  u32("qwen4exp.attention.head_count_kv", 2), u32("qwen4exp.nextn_predict_layers", 1), u32s("qwen4exp.attention.compress_ratios", ratios)}, {});
+        const uint32_t trunk = (uint32_t) c.n_layers, total = trunk + (uint32_t) c.n_mtp_layers;
+        std::vector<uint64_t> ratios(total, 0);
+        for (uint32_t l = 3; l < total; l += 4) ratios[l] = 4;       // the trunk's full-attention layers
+        write(p, {str("general.architecture", "qwen4exp"), u32("qwen4exp.block_count", total), u32("qwen4exp.embedding_length", (uint32_t) c.n_embd),
+                  u32("qwen4exp.expert_count", (uint32_t) c.n_expert), u32("qwen4exp.expert_used_count", (uint32_t) c.n_expert_used),
+                  u32("qwen4exp.attention.head_count", (uint32_t) c.n_head), u32("qwen4exp.attention.head_count_kv", (uint32_t) c.n_head_kv),
+                  u32("qwen4exp.nextn_predict_layers", (uint32_t) c.n_mtp_layers), u32s("qwen4exp.attention.compress_ratios", ratios)}, {});
         strata::GgufFile f(p.string());
         strata::core::ModelGeometry g;
         const std::string err = strata::read_geometry(f, g);
-        check(err.empty(), "read_geometry accepts block_count 49 with nextn_predict_layers 1 and 49 compress ratios" + (err.empty() ? "" : ": " + err));
-        check(g.n_layers == 48 && g.n_mtp_layers == 1, "  48 trunk layers + 1 MTP block");
+        check(err.empty(), "read_geometry accepts the trunk plus its in-file MTP block" + (err.empty() ? "" : ": " + err));
+        check(g.n_layers == c.n_layers && g.n_mtp_layers == c.n_mtp_layers, "  the trunk and the MTP block are counted apart");
+    } else {
+        std::printf("skip: the compiled geometry has no in-file MTP block (build with -DSTRATA_GEOMETRY=q4_lite)\n");
     }
     std::error_code ignored;
     fs::remove_all(dir, ignored);
