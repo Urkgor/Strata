@@ -64,6 +64,7 @@ struct Tensor {
     /// malformed tensor - a 96-value row declared as a 256-block quant, say - can only be tested against a file
     /// that holds one, and `write` otherwise computes the size and rejects exactly that case.
     uint64_t bytes_override = 0;
+    std::vector<uint8_t> bytes;    ///< when not empty: the payload itself (its size must be the type's byte count for `shape`)
 };
 
 inline uint8_t pattern(uint8_t seed, uint64_t i) { return (uint8_t) ((seed * 131u + i * 7u + i / 4093u) & 0xffu); }
@@ -136,7 +137,12 @@ inline Written write(const std::filesystem::path& path, const std::vector<Kv>& k
     b.resize((size_t) w.data_start, 0);
     for (size_t i = 0; i < ts.size(); ++i) {
         b.resize((size_t) (w.data_start + w.offsets[i]), 0);
-        for (uint64_t j = 0; j < bytes[i]; ++j) b.push_back(pattern(ts[i].seed, j));
+        if (!ts[i].bytes.empty()) {
+            if (ts[i].bytes.size() != bytes[i]) throw std::runtime_error("fixture: " + ts[i].name + " has " + std::to_string(ts[i].bytes.size()) + " bytes, its shape needs " + std::to_string(bytes[i]));
+            b.insert(b.end(), ts[i].bytes.begin(), ts[i].bytes.end());
+        } else {
+            for (uint64_t j = 0; j < bytes[i]; ++j) b.push_back(pattern(ts[i].seed, j));
+        }
     }
     if (cut > b.size()) cut = b.size();
     b.resize(b.size() - (size_t) cut);

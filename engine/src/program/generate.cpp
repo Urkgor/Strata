@@ -108,6 +108,7 @@
 #include "strata/core/pcie_share_rule.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/mtp.hpp"
+#include "strata/core/mtp_gguf.hpp"
 #include "strata/core/gated_proposal.hpp"
 #if defined(STRATA_HAVE_DFLASH2)
 #include "strata/core/dflash2.hpp"
@@ -1039,6 +1040,10 @@ struct Options {
     std::string window_hashes;
     /// Plan v0.3 P6: the MTP draft layer's runtime directory (tools/mtp_rt.py); drafts come from it.
     std::string mtp;
+    /// --mtp-gguf auto|FILE: the MTP draft layer from the model's own GGUF (`auto`: the in-file block, nextn_predict_layers = 1) or from a standalone MTP GGUF
+    /// (Unsloth's MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf); converted once into a cache directory (core/mtp_gguf.hpp), which then plays the part of --mtp DIR
+    std::string mtp_gguf;
+    bool mtp_hnorm_given = false;   ///< --mtp-hnorm was on the command line
     int64_t mtp_window = 32768;   ///< the draft layer attends to the last N cells (0 = every cell)
     /// Plan v0.3 P6: the share (0..1) of each layer's distinct missed experts the GPU reads over PCIe from the
     /// pinned arena while the CPU computes the rest (verify windows).
@@ -4174,6 +4179,7 @@ int main(int argc, char** argv) {
         else if (a == "--spec-follow") o.spec_follow = next("--spec-follow");
         else if (a == "--window-hashes") o.window_hashes = next("--window-hashes");
         else if (a == "--mtp") o.mtp = next("--mtp");
+        else if (a == "--mtp-gguf") o.mtp_gguf = next("--mtp-gguf");
         else if (a == "--mtp-window") o.mtp_window = std::atoll(next("--mtp-window"));
         else if (a == "--pcie-frac") o.pcie_frac = std::atof(next("--pcie-frac"));
         else if (a == "--deterministic") { /* read in main(): g_deterministic */ }
@@ -4253,6 +4259,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
             o.mtp_hnorm_stream = v == "stream";
+            o.mtp_hnorm_given = true;
         }
         else if (a == "--mtp-q4") {
             o.mtp_q4 = next("--mtp-q4");
@@ -5974,6 +5981,44 @@ int main(int argc, char** argv) {
     // room; STRATA_STAGE_TRIM=0, STRATA_SPLIT_EARLY_OFF=1 or STRATA_SPILL_OFF=1 keeps the old path.
     // Dynamic drafter VRAM reserve: Q2_0 S2 stays at kDrafterMib (1000 MiB); larger native packs (e.g. Q4_0 / IQ4_NL:
     // ~1675 MiB) scale up by their extra expert bytes so layer-split sizing keeps accurate VRAM headroom.
+    // --mtp-gguf: the draft layer's runtime files from a GGUF (the model's own in-file block, or a standalone MTP file), converted once into a cache directory
+    // that then plays the part of --mtp DIR.  The GGUF's hidden-state norm is one gamma per stream, as llama.cpp's MTP graph applies it (--mtp-hnorm stream)
+    // unless the command line chose.  Drafts only: the verify window decides every token, so a draft layer that guesses worse costs speed, never output.
+    if (!o.mtp_gguf.empty()) {
+        if (!o.mtp.empty()) { std::fprintf(stderr, "strata generate: --mtp and --mtp-gguf both name the draft layer; give one\n"); return 2; }
+        try {
+            strata::core::ModelGeometry mg = g;
+            std::string gerr, src = o.mtp_gguf;
+            std::unique_ptr<strata::GgufModel> mm;
+            if (o.mtp_gguf == "auto") {
+                if (o.native_shards.empty()) { std::fprintf(stderr, "strata generate: --mtp-gguf auto reads the draft layer from the model's GGUF (--native-shards); this model has none\n"); return 2; }
+                src = o.native_shards.front();
+                mm = std::make_unique<strata::GgufModel>(o.native_shards);
+            } else {
+                mm = std::make_unique<strata::GgufModel>(strata::gguf_split_paths(o.mtp_gguf));
+                int64_t kk = 0;
+                if (!strata::core::geometry_from_gguf(mm->meta(), mg, kk, gerr)) { std::fprintf(stderr, "strata generate: --mtp-gguf %s: %s\n", o.mtp_gguf.c_str(), gerr.c_str()); return 2; }
+                if (mg.n_embd != g.n_embd || mg.n_expert != g.n_expert || mg.n_ff != g.n_ff || mg.hc_lr != g.hc_lr || mg.n_layers != g.n_layers) {
+                    std::fprintf(stderr, "strata generate: --mtp-gguf %s is the draft layer of another model shape\n", o.mtp_gguf.c_str());
+                    return 2;
+                }
+            }
+            const std::string dir = strata::core::mtp_rt_cache_dir(src);
+            std::error_code ecx;
+            if (!std::filesystem::exists(std::filesystem::path(dir) / "ready", ecx)) {
+                const auto t0 = std::chrono::steady_clock::now();
+                std::fprintf(stderr, "strata mtp: converting the draft layer of %s into %s ...\n", src.c_str(), dir.c_str());
+                if (!strata::core::mtp_rt_from_gguf(*mm, mg, dir, gerr)) { std::fprintf(stderr, "strata generate: %s\n", gerr.c_str()); return 1; }
+                std::ofstream(std::filesystem::path(dir) / "ready") << "1\n";
+                std::fprintf(stderr, "strata mtp: done in %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            }
+            o.mtp = dir;
+            if (!o.mtp_hnorm_given) o.mtp_hnorm_stream = true;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "strata generate: --mtp-gguf: %s\n", e.what());
+            return 1;
+        }
+    }
     const int64_t mtp_drafter_mib =
         !o.mtp.empty() ? strata::core::MtpDrafter::reserve_mib(o.mtp, strata::program::stage_reserve::kDrafterMib)
                        : strata::program::stage_reserve::kDrafterMib;

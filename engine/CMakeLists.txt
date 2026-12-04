@@ -442,6 +442,10 @@ if(STRATA_BUILD_TESTS)
   add_executable(qwen4_fused_views_test tests/core/qwen4_fused_views_test.cpp)
   target_link_libraries(qwen4_fused_views_test PRIVATE strata_artifact)
   add_test(NAME qwen4_fused_views_test COMMAND qwen4_fused_views_test)
+  # the MTP draft layer's runtime files from the model's own GGUF (--mtp-gguf): names, kinds, shapes, the halves of eh_proj, the experts' blobs (synthetic)
+  add_executable(mtp_gguf_test tests/core/mtp_gguf_test.cpp src/core/mtp_gguf.cpp)
+  target_link_libraries(mtp_gguf_test PRIVATE strata_artifact strata_quant)
+  add_test(NAME mtp_gguf_test COMMAND mtp_gguf_test)
 
   # the hipBLASLt tuning header's architecture gate: RDNA4 siblings share solution IDs, RDNA3 siblings share
   # theirs, cross-family pairs and version mismatches stay rejected (synthetic tables: no model, no GPU)
