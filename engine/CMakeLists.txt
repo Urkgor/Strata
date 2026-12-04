@@ -423,6 +423,10 @@ if(STRATA_BUILD_TESTS)
   add_executable(gguf_geometry_test tests/core/gguf_geometry_test.cpp)
   target_link_libraries(gguf_geometry_test PRIVATE strata_artifact)
   add_test(NAME gguf_geometry_test COMMAND gguf_geometry_test)
+  # Qwen4-35B-A3B's fused tensors (hc_*_down_inject, attn_qkv_gate, ssm_beta_alpha) read as their parts, and the in-file MTP block (synthetic)
+  add_executable(qwen4_fused_views_test tests/core/qwen4_fused_views_test.cpp)
+  target_link_libraries(qwen4_fused_views_test PRIVATE strata_artifact)
+  add_test(NAME qwen4_fused_views_test COMMAND qwen4_fused_views_test)
 
   # the hipBLASLt tuning header's architecture gate: RDNA4 siblings share solution IDs, RDNA3 siblings share
   # theirs, cross-family pairs and version mismatches stay rejected (synthetic tables: no model, no GPU)

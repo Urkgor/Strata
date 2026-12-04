@@ -28,6 +28,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <deque>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -590,6 +591,7 @@ public:
                                              shards_[ins.first->second.first]->path() + " and " +
                                              shards_[i]->path() + ")");
             }
+        add_split_views();
     }
     /// Opens every shard of the model that `any_shard` belongs to (throws when one is missing).
     static GgufModel open(const std::string& any_shard) { return GgufModel(gguf_split_paths(any_shard)); }
@@ -622,6 +624,69 @@ public:
     }
 
 private:
+    /// Qwen4's newer files (llama.cpp's qwen4exp converter, Unsloth's Qwen4-35B-A3B) store three pairs of tensors as one:
+    ///   hc_attn_down_inject / hc_ffn_down_inject [hc_dim, hc_lr + hc]  = hc_*_down [hc_dim, hc_lr] then hc_*_inject [hc_dim, hc]
+    ///   attn_qkv_gate [n_embd, conv_channels + value_dim]               = attn_qkv then attn_gate
+    ///   ssm_beta_alpha [n_embd, 2 * v_heads]                            = ssm_beta then ssm_alpha
+    /// each one a stack of output rows, so a part is a run of whole rows of the same tensor.  The parts are added to the index under the
+    /// names the older files use (when the file has no tensor of that name), pointing into the fused tensor's bytes: the loaders see the
+    /// same tensors either way, with no copy.  (llama.cpp's qwen4exp graph reads either form the same way.)
+    void add_split_views() {
+        const MetaValue* hc_key = shards_[0]->get("qwen4exp.hyper_connection.count");
+        const int64_t hc = hc_key && hc_key->is_num() ? (int64_t) hc_key->u : 4;
+        const MetaValue* inner = shards_[0]->get("qwen4exp.ssm.inner_size");
+        const int64_t value_dim = inner && inner->is_num() ? (int64_t) inner->u : 0;
+        std::vector<std::pair<std::string, std::pair<size_t, const TensorInfo*>>> fused;
+        for (const auto& kv : index_)
+            if (kv.first.find("hc_attn_down_inject.") != std::string::npos || kv.first.find("hc_ffn_down_inject.") != std::string::npos ||
+                kv.first.find("attn_qkv_gate.") != std::string::npos || kv.first.find("ssm_beta_alpha.") != std::string::npos)
+                fused.push_back(kv);
+        for (const auto& kv : fused) {
+            const std::string& name = kv.first;
+            const TensorInfo& t = *kv.second.second;
+            if (t.shape.size() != 2 || t.shape[0] == 0 || t.shape[1] < 2) continue;
+            const uint64_t rows = t.shape[1];
+            TensorInfo row;                                   // one row, to get the bytes of a row from the type's block size
+            row.shape = {t.shape[0], 1};
+            row.type = t.type;
+            const uint64_t row_bytes = tensor_payload_bytes(row);
+            if (row_bytes == 0) continue;                     // a type with no known size: no view
+            // (stem, first part, second part, the second part's rows)
+            std::string stem, a, b;
+            uint64_t rows_b = 0;
+            if (const size_t at = name.find("down_inject."); at != std::string::npos) {
+                stem = name.substr(0, at);
+                a = stem + "down.weight";
+                b = stem + "inject.weight";
+                rows_b = (uint64_t) hc;
+            } else if (const size_t at2 = name.find("attn_qkv_gate."); at2 != std::string::npos) {
+                stem = name.substr(0, at2);
+                a = stem + "attn_qkv.weight";
+                b = stem + "attn_gate.weight";
+                rows_b = (uint64_t) value_dim;
+            } else if (const size_t at3 = name.find("ssm_beta_alpha."); at3 != std::string::npos) {
+                stem = name.substr(0, at3);
+                a = stem + "ssm_beta.weight";
+                b = stem + "ssm_alpha.weight";
+                rows_b = rows / 2;
+            } else {
+                continue;
+            }
+            if (rows_b == 0 || rows_b >= rows) continue;
+            const uint64_t rows_a = rows - rows_b;
+            if (index_.count(a) || index_.count(b)) continue; // the file has the separate tensors itself
+            for (int part = 0; part < 2; ++part) {
+                TensorInfo v;
+                v.name = part == 0 ? a : b;
+                v.shape = {t.shape[0], part == 0 ? rows_a : rows_b};
+                v.type = t.type;
+                v.offset = t.offset + (part == 0 ? 0 : rows_a * row_bytes);
+                split_views_.push_back(std::move(v));
+                index_.emplace(split_views_.back().name, std::make_pair(kv.second.first, &split_views_.back()));
+            }
+        }
+    }
+
     void validate_split() const {
         const size_t n = shards_.size();
         const MetaValue* count0 = shards_[0]->get("split.count");
@@ -654,6 +719,7 @@ private:
 
     std::vector<std::unique_ptr<GgufFile>> shards_;
     std::map<std::string, std::pair<size_t, const TensorInfo*>> index_;
+    std::deque<TensorInfo> split_views_;                 // the parts of fused tensors (stable addresses: index_ points here)
 };
 
 /// The family of the model whose metadata shard is `g` (Unknown when it has no or another architecture).
@@ -817,6 +883,15 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     };
     for (const Key& k : keys)
         if (!read_int(k.key, g.*k.field, k.required)) return err;
+    // an in-file MTP block (Qwen4-35B-A3B and later: nextn_predict_layers = 1) is counted in block_count, after the trunk
+    if (const MetaValue* nv = f.get(p + "nextn_predict_layers")) {
+        if (!nv->is_num() || nv->type == MetaType::F32 || nv->type == MetaType::F64 || nv->type == MetaType::BOOL)
+            return p + "nextn_predict_layers is not an integer";
+        const int64_t n = (int64_t) nv->u;
+        if (n < 0 || n >= g.n_layers) return p + "nextn_predict_layers = " + std::to_string(n) + " is not below block_count";
+        g.n_layers -= n;
+        g.n_mtp_layers = n;
+    }
 
     int64_t value_length = g.head_dim, ff_shexp = g.n_ff;
     if (!read_int("attention.value_length", value_length, false) ||
@@ -855,8 +930,9 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     // The layer split, twice over: the interval, and a ratio per layer that is non-zero (the indexer's pooling
     // block) exactly on the full-attention layers.
     if (const MetaValue* v = f.get(p + "attention.compress_ratios")) {
-        if (v->type != MetaType::ARRAY || v->count != (uint64_t) g.n_layers || v->items.size() != v->count)
-            return p + "attention.compress_ratios must list one entry for each of the " + std::to_string(g.n_layers) +
+        const int64_t listed = g.n_layers + g.n_mtp_layers;     // the in-file MTP block has its own entry
+        if (v->type != MetaType::ARRAY || v->count != (uint64_t) listed || v->items.size() != v->count)
+            return p + "attention.compress_ratios must list one entry for each of the " + std::to_string(listed) +
                    " layers";
         // A list of zeros only is a converter's placeholder, not a layer split (#2396: orcarouter's
         // Qwen3.8-Flash-Next-Uncensored GGUFs carry 48 zeros; 0.1.43 never read the key): it is treated as absent
