@@ -54,10 +54,9 @@ int pattn_mode() {
 namespace {
 
 constexpr int HD = 256;
-constexpr int G = 12;
-static_assert(HD == strata::core::kCompiledGeometry.head_dim &&
-              G == strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv,
-              "qsa_pattn is compiled for core/geometry.hpp");
+constexpr int G = (int) (strata::core::kCompiledGeometry.n_head / strata::core::kCompiledGeometry.n_head_kv);   // query heads of a KV head (Flash-Next 12, Qwen4-35B-A3B 8)
+static_assert(HD == strata::core::kCompiledGeometry.head_dim && G % 4 == 0 && G <= 16,
+              "qsa_pattn is compiled for core/geometry.hpp: a head width of 256 and 4, 8, 12 or 16 query heads a KV head");
 constexpr int CHUNK = 64;
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
@@ -318,8 +317,12 @@ __global__ void __launch_bounds__(64) ps_value_d4_kernel(QsaAttnPools p, const i
             const float v0 = (float) (int8_t) (codes & 0xFF) * sc, v1 = (float) (int8_t) ((codes >> 8) & 0xFF) * sc;
             const float v2 = (float) (int8_t) ((codes >> 16) & 0xFF) * sc, v3 = (float) (int8_t) (codes >> 24) * sc;
             const float4* w4 = reinterpret_cast<const float4*>(spt[cl]);
-            const float4 w0 = w4[0], w1 = w4[1], w2 = w4[2];
-            const float ww[G] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w, w2.x, w2.y, w2.z, w2.w};
+            float ww[G];
+#pragma unroll
+            for (int q4 = 0; q4 < G / 4; ++q4) {
+                const float4 w = w4[q4];
+                ww[4 * q4 + 0] = w.x; ww[4 * q4 + 1] = w.y; ww[4 * q4 + 2] = w.z; ww[4 * q4 + 3] = w.w;
+            }
 #pragma unroll
             for (int h = 0; h < G; ++h) {
                 a[0][h] = fmaf(ww[h], v0, a[0][h]);
