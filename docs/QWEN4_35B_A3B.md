@@ -15,9 +15,16 @@ Checked: `qwen4_fused_views_test` (synthetic); `qwen4_fused_views_test --real SH
 links on AlmaLinux 8 (glibc 2.28, CUDA 12.4, gcc-toolset-12) for sm_61, offline (the vendored ggml).
 Not checked: a run on a card, speculative decoding with the in-file MTP block (not implemented), Engram on SSD.
 
+No ggml / llama.cpp in this branch's engine: Strata's own prompt kernels (`strata_pf_own`) and its own CPU expert pool (`src/quant`).  That is the default as long as the tests are off
+(`-DSTRATA_BUILD_TESTS=OFF`) and `STRATA_OWN_CPU_QUANT` stays ON; turning either the other way builds the vendored ggml again.  `tools/check_no_ggml.py` checks the binary (below).
+
 Build (Pascal, CUDA 12.4):
 
     cd engine
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_EXPERIMENTAL_SM60=ON -DCMAKE_CUDA_ARCHITECTURES=61 \
-          -DSTRATA_GEOMETRY=qwen4_35b_a3b -DSTRATA_BUILD_TESTS=OFF
+          -DSTRATA_GEOMETRY=qwen4_35b_a3b -DSTRATA_BUILD_TESTS=OFF -DSTRATA_OWN_CPU_QUANT=ON
     cmake --build build --target strata -j4
+
+Check that the binary holds no ggml / llama.cpp code:
+
+    python3 ../tools/check_no_ggml.py build/strata
