@@ -45,3 +45,20 @@ Every Qwen4 GGUF of Unsloth carries the MTP head (block `blk.40`: attention, 256
 - A draft only proposes: the verify window decides every token, so a draft layer that guesses worse costs speed, never the text.
 - `--mtp-draft-vocab` gives the draft head its token subset (the files in `terminal/data/`); without one the draft head runs over the whole vocabulary.
 - Unsloth reports about 1.3x in decode with llama.cpp (acceptance 0.89 at one draft token, 0.68 at two) and depth 2 as the default; the same measure has not been made here.
+
+## ISTA-DASLab `Qwen4-35B-A3B-GSQ-RCO-GGUF` (IQ2_S / Q2_K_XL / IQ3_XXS / IQ3_S)
+
+Non-uniform GGUFs: every layer's experts carry the type the RCO search chose, so the gate/up and down types change from layer to layer.  The headers of the four builds were read (architecture `qwen4exp`,
+the same fused tensors as Unsloth's, `nextn_predict_layers = 1`); the loader and the layout check accept them (`qwen4_fused_views_test --real`).  What the engine lacked, and now has:
+
+- GPU expert kernels for IQ2_XXS, IQ2_XS, IQ2_S and IQ1_M as **down** projections (they existed for gate/up only; IQ3_S, IQ3_XXS and IQ4_XS already ran as down).
+- IQ1_S (ggml type 19) as gate/up, down and in the prompt path's dequantizer (`vec_dot_iq1_s_q8_1`, `dq_iq1_s`).  Its device code was run on the host against the CPU reference of `src/quant`
+  (dequantization bit-equal, dot product within 2e-7 of the float product); it has not run on a card.
+- Q1_0 (type 41) has no GPU expert kernel: none of the four builds' headers read here uses it, a file that does is still refused at start with the "no GPU kernels" message.
+
+The n-gram table is a second file, `ngram/Qwen4-35B-A3B-ngram-BF16.gguf` (41 GB, one tensor `per_layer_token_embd.weight`, BF16; the Q8_0 one is 22 GB).  Name it as the build's shard 2:
+
+    ln -s ngram/Qwen4-35B-A3B-ngram-BF16.gguf Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf
+    ./strata --native Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf --spec 3 --mtp-gguf auto ...
+
+The BF16 table is read row by row from the SSD (a token reads a few rows), it is not loaded.  Files downloaded before 2026-12-07 hold an older MTP layer (the card's `mtp-patch/patch_mtp.py` updates it in place).
