@@ -62,3 +62,22 @@ The n-gram table is a second file, `ngram/Qwen4-35B-A3B-ngram-BF16.gguf` (41 GB,
     ./strata --native Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf --spec 3 --mtp-gguf auto ...
 
 The BF16 table is read row by row from the SSD (a token reads a few rows), it is not loaded.  Files downloaded before 2026-12-07 hold an older MTP layer (the card's `mtp-patch/patch_mtp.py` updates it in place).
+
+## `strata-engine/Qwen4-35B-A3B-Strata` (`.strata` packs: Compact 11.5 GB, Balanced 22.6 GB, Ultra 28.1 GB)
+
+These are not GGUFs: they are read by the separate `strata-q4-lite` program of `main` (`src/q4lite`), not by `strata` above (`--mtp-gguf` and the fused-tensor views are for the GGUF path).  `strata-q4-lite` has Pascal
+paths (plain-integer `__dp4a` below sm_61, the GDN chunk kernel's shared-memory limit, no tensor cores needed), and it sizes the routed experts' share of VRAM from what the card has left
+(`--vram-reserve`, default 640 MB, 1000 MB with `--mtp`; `--vram-budget GB` to force it), the rest is read from RAM, so a pack larger than 11 GB runs on a 1080 Ti, slower.
+
+Build (checked here: all 64 objects compile for sm_61 with nvcc 12.4 / gcc 13 and the program links; `check_no_ggml.py` finds nothing in the binary; not run on a card):
+
+    cmake -S engine/src/q4lite -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release -DQ4LITE_CUDA_ARCH=61
+    cmake --build build-q4lite -j
+
+Run (the PLE table is required with every pack; the Q4 one is 11.5 GB, the Q8_0 one 21.8 GB, both read from disk / RAM, none of it in VRAM):
+
+    build-q4lite/strata-q4-lite --model Qwen4-35B-A3B-Compact.strata --ple-gguf Qwen4-35B-A3B-PLE-Q4.gguf --info
+    build-q4lite/strata-q4-lite --model Qwen4-35B-A3B-Compact.strata --ple-gguf Qwen4-35B-A3B-PLE-Q4.gguf --serve --mtp Qwen4-35B-A3B-MTP.strata --spec 2
+
+`--loop N --loop-file Qwen4-35B-A3B-Loop.safetensors` runs the looped core (the card measured a third less speed for about the same quality).  With 32 GB of RAM, Compact + the Q4 table is the
+combination that fits; Balanced and Ultra stream most of their experts from RAM and disk.
