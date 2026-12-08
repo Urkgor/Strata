@@ -50,7 +50,7 @@ export PATH=/usr/local/cuda-12.4/bin:$PATH
 cmake -S engine/src/q4lite -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DQ4LITE_CUDA_ARCH=61 -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.4/bin/nvcc
 cmake --build build-q4lite -j4          # une dizaine de minutes sur 4 cœurs
-build-q4lite/strata-q4-lite --version   # -> strata-q4-lite 0.1.74
+build-q4lite/strata-q4-lite --version   # -> strata-q4-lite 0.1.77
 python3 tools/check_no_ggml.py build-q4lite/strata-q4-lite     # optionnel : "no ggml / llama.cpp symbol"
 ```
 
@@ -135,10 +135,16 @@ Surveille `nvidia-smi` et `free -g` pendant le chargement.
 | `ERR` au démarrage du serveur | lance d'abord l'étape 5 à la main, le message du moteur y est complet (stderr) |
 | Texte incohérent | dis-le-moi avec la ligne de commande exacte : les noyaux Pascal n'ont jamais tourné sur ta carte |
 
-## 9. Variante GGUF (ISTA GSQ-RCO, Unsloth) — avancé, non testé de bout en bout
+## 9. Variante GGUF (ISTA GSQ-RCO, Unsloth) — avancé
 
-Le moteur `strata` (cible différente de `strata-q4-lite`) lit les GGUF `qwen4exp` : tenseurs fusionnés pris tels quels,
-bloc MTP du fichier avec `--mtp-gguf auto`, noyaux GPU pour les experts IQ1_S / IQ2_* des fichiers ISTA. La recette
-(build `-DSTRATA_GEOMETRY=q4_lite`, pack des experts, table n-gram en shard 2) est dans
-`docs/QWEN4_35B_A3B.md` et `docs/QWEN4_35B.md`. Commence par le chemin `.strata` ci-dessus : il est plus court et c'est
-celui que le moteur de `main` a testé.
+Autre moteur : `strata` (pas `strata-q4-lite`), compilé avec `-DSTRATA_GEOMETRY=q4_lite`. Les noyaux GPU des experts
+IQ1_S / IQ2_* des fichiers ISTA sont dans `main` (0.2.29). La recette complète (vue « tronc » du GGUF, pack des experts
+`iq_pack.py`, profil d'experts, drafter MTP du fichier) est `docs/QWEN4_35B.md` sections 2, 3 et 14. Cette branche y ajoute
+`--mtp-gguf auto` (drafter fabriqué depuis le fichier, sans Python) et la lecture des tenseurs fusionnés sans
+`qwen4_split_gguf.py` : voir `docs/QWEN4_35B_A3B.md`. Rien de cela n'a tourné sur une 1080 Ti. Le chemin `.strata` ci-dessus
+est plus court.
+
+## 10. Alternative sans compiler
+
+`docs/OLDER_GPUS.md` : `main` livre un moteur « CUDA 12 » prêt à l'emploi pour les GTX 10 (installeur de l'application ou
+Terminal, `docs/INSTALL.md`). C'est la voie officielle ; ce tutoriel est la voie « depuis les sources, sans ggml » de cette branche.

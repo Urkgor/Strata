@@ -48,20 +48,16 @@ Every Qwen4 GGUF of Unsloth carries the MTP head (block `blk.40`: attention, 256
 
 ## ISTA-DASLab `Qwen4-35B-A3B-GSQ-RCO-GGUF` (IQ2_S / Q2_K_XL / IQ3_XXS / IQ3_S)
 
-Non-uniform GGUFs: every layer's experts carry the type the RCO search chose, so the gate/up and down types change from layer to layer.  The headers of the four builds were read (architecture `qwen4exp`,
-the same fused tensors as Unsloth's, `nextn_predict_layers = 1`); the loader and the layout check accept them (`qwen4_fused_views_test --real`).  What the engine lacked, and now has:
+`main` (0.2.29) runs these files itself: the IQ2_XXS / IQ2_XS / IQ2_S down experts and the IQ1_S gate/up kernels are in `iq_kernels.cu`, with parity tests, and `docs/QWEN4_35B.md` section 14 is the
+recipe (trunk view `qwen4_split_gguf.py`, `iq_pack.py --compat-bf16`, the uniform expert profile, `--mtp` from `qwen4_mtp_rt.py --gguf`).  This branch had added the same kernels before `main` did;
+the merge took `main`'s.  Section 14 lists Q2_K_XL as not checked; its header (read from the card) has IQ1_S in 1 gate/up and 1 down layer, which `main`'s kernels cover.
 
-- GPU expert kernels for IQ2_XXS, IQ2_XS, IQ2_S and IQ1_M as **down** projections (they existed for gate/up only; IQ3_S, IQ3_XXS and IQ4_XS already ran as down).
-- IQ1_S (ggml type 19) as gate/up, down and in the prompt path's dequantizer (`vec_dot_iq1_s_q8_1`, `dq_iq1_s`).  Its device code was run on the host against the CPU reference of `src/quant`
-  (dequantization bit-equal, dot product within 2e-7 of the float product); it has not run on a card.
-- Q1_0 (type 41) has no GPU expert kernel: none of the four builds' headers read here uses it, a file that does is still refused at start with the "no GPU kernels" message.
+What this branch still adds for those files:
 
-The n-gram table is a second file, `ngram/Qwen4-35B-A3B-ngram-BF16.gguf` (41 GB, one tensor `per_layer_token_embd.weight`, BF16; the Q8_0 one is 22 GB).  Name it as the build's shard 2:
+- the fused tensors are read in place, so `--native` takes the card's GGUF without `qwen4_split_gguf.py` (the experts' pack of `iq_pack.py` is still the way to run them);
+- `--mtp-gguf auto` makes the drafter from the file's own `blk.40` (Q4_K here: `mtp_gguf_test --real` on the IQ3_XXS header gives 453 MB of experts + 68 MB dense), without Python.
 
-    ln -s ngram/Qwen4-35B-A3B-ngram-BF16.gguf Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf
-    ./strata --native Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf --spec 3 --mtp-gguf auto ...
-
-The BF16 table is read row by row from the SSD (a token reads a few rows), it is not loaded.  Files downloaded before 2026-12-07 hold an older MTP layer (the card's `mtp-patch/patch_mtp.py` updates it in place).
+The n-gram table is the card's second file (`ngram/Qwen4-35B-A3B-ngram-BF16.gguf`, 41 GB, one BF16 tensor, or the Q8_0 one, 22 GB); name it as the build's shard 2 with a symbolic link.
 
 ## `strata-engine/Qwen4-35B-A3B-Strata` (`.strata` packs: Compact 11.5 GB, Balanced 22.6 GB, Ultra 28.1 GB)
 
@@ -69,7 +65,7 @@ These are not GGUFs: they are read by the separate `strata-q4-lite` program of `
 paths (plain-integer `__dp4a` below sm_61, the GDN chunk kernel's shared-memory limit, no tensor cores needed), and it sizes the routed experts' share of VRAM from what the card has left
 (`--vram-reserve`, default 640 MB, 1000 MB with `--mtp`; `--vram-budget GB` to force it), the rest is read from RAM, so a pack larger than 11 GB runs on a 1080 Ti, slower.
 
-Build (checked here: all 64 objects compile for sm_61 with nvcc 12.4 / gcc 13 and the program links; `check_no_ggml.py` finds nothing in the binary; not run on a card):
+Build (checked here, 0.2.29: the objects compile for sm_61 with nvcc 12.4 / gcc 13 and the program links; `check_no_ggml.py` finds nothing in the binary; not run on a card):
 
     cmake -S engine/src/q4lite -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release -DQ4LITE_CUDA_ARCH=61
     cmake --build build-q4lite -j
