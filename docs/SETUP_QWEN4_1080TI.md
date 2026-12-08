@@ -65,6 +65,9 @@ hf download strata-engine/Qwen4-35B-A3B-Strata \
 sha256sum -c --ignore-missing SHA256SUMS.txt        # chaque fichier présent doit afficher OK
 ```
 
+Le fichier `MTP.strata` a été mis à jour pour la nouvelle couche de brouillon de Qwen (2026-12-07) : si le tien date d'avant,
+retélécharge-le (un `FAILED` au `sha256sum` le signale).
+
 ## 5. Premier test (sans serveur)
 
 ```sh
